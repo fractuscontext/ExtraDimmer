@@ -226,11 +226,33 @@ final class PopoverState: ObservableObject {
         hardwareBrightness <= 1 || !(displayController?.isAvailable ?? false)
     }
 
+    /// User dragged the hardware slider: write to the display.
+    func userSetHardwareBrightness(_ value: Double) {
+        hardwareBrightness = value
+        applyHardwareBrightness()
+        releaseOverlayIfNeeded()
+    }
+
+    /// Brightness changed outside the app (fn keys, Control Center, etc.):
+    /// mirror it without writing back, but still release the overlay.
+    func externalHardwareBrightnessChanged(_ value: Double) {
+        hardwareBrightness = value
+        releaseOverlayIfNeeded()
+    }
+
+    /// The software dimmer only makes sense at the hardware floor. Lives here,
+    /// not in the view, so it runs even when the popover is closed.
+    private func releaseOverlayIfNeeded() {
+        if hardwareBrightness > 1 && overlayBrightness < 100 {
+            resetOverlay()
+        }
+    }
+
     func syncFromSystem() {
         guard let controller = displayController, controller.isAvailable else { return }
         let current = controller.getBrightness()
         if current >= 0 {
-            hardwareBrightness = max(1, Double(current * 100))
+            externalHardwareBrightnessChanged(max(1, Double(current * 100)))
         }
 
         if let mainScreen = NSScreen.main {
@@ -249,9 +271,12 @@ final class PopoverState: ObservableObject {
     }
 
     func applyOverlayDim() {
+        // Perceived brightness is roughly logarithmic in luminance, so make the
+        // remaining light exponential in slider position: equal slider steps
+        // read as equal brightness steps. minLight matches the 0.9 dim clamp.
+        let minLight = 0.1
         let x = (100.0 - overlayBrightness) / 100.0
-        let k = 3.0
-        let dim = Float((exp(k * x) - 1.0) / (exp(k) - 1.0))
+        let dim = Float(1.0 - pow(minLight, x))
         Logger.overlay.debug(
             "Overlay slider: \(self.overlayBrightness, privacy: .public) → dim level: \(dim, privacy: .public)"
         )
@@ -298,15 +323,14 @@ struct PopoverView: View {
                         .foregroundColor(.secondary)
                         .frame(width: 16)
 
-                    Slider(value: $state.hardwareBrightness, in: 1...100)
-                        .disabled(!(state.displayController?.isAvailable ?? false))
-                        .onChange(of: state.hardwareBrightness) { _, _ in
-                            state.applyHardwareBrightness()
-
-                            if state.hardwareBrightness > 1 && state.overlayBrightness < 100 {
-                                state.resetOverlay()
-                            }
-                        }
+                    Slider(
+                        value: Binding(
+                            get: { state.hardwareBrightness },
+                            set: { state.userSetHardwareBrightness($0) }
+                        ),
+                        in: 1...100
+                    )
+                    .disabled(!(state.displayController?.isAvailable ?? false))
                 }
             }
 
@@ -446,7 +470,7 @@ final class DimmerApp: NSObject, NSApplicationDelegate {
                     Logger.brightness.info(
                         "External brightness change detected: \(systemValue, format: .fixed(precision: 1), privacy: .public)%"
                     )
-                    state.hardwareBrightness = systemValue
+                    state.externalHardwareBrightnessChanged(systemValue)
                 }
             }
         }

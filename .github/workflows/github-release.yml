@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
       - uses: DeterminateSystems/magic-nix-cache-action@v15
 
       - name: Read Nix-Calculated Version
